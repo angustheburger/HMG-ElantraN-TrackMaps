@@ -1,0 +1,15 @@
+[nemesis]
+version=1.1
+id=trackmaps.laptimer
+name=Track Timer
+type=application
+package-version=1.0
+short-desc=Offline GPS lap timer
+detailed-desc=Offline GPS lap timer for Gen5W Android head units.
+os=any
+models=any
+
+[app.0]
+kind=apk
+path=app/TrackTimer.apk
+package=com.angustheburger.trackmaps
