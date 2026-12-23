@@ -1,6 +1,6 @@
 # HMG-ElantraN-TrackMaps
 
-Offline GPS lap timer for Hyundai/Kia Gen5W Android head units with CTMP Grand Prix Circuit support.
+Offline GPS lap timer for Hyundai/Kia Gen5W Android head units. Add your own tracks!
 
 ## Features
 
@@ -13,9 +13,10 @@ Offline GPS lap timer for Hyundai/Kia Gen5W Android head units with CTMP Grand P
 
 ## Supported Tracks
 
+Add your own track JSON files to `assets/tracks/` and rebuild. Examples include:
+
 | Track | Length | Turns | Min Lap Time | Source |
 |-------|--------|-------|--------------|--------|
-| CTMP Grand Prix Circuit | ~3,957m (2.46 mi) | 10 | 45s | Real OSM data |
 | Sample Circuit | Variable | Variable | 30s | Test/Development |
 
 ## Quick Start
@@ -50,7 +51,7 @@ Offline GPS lap timer for Hyundai/Kia Gen5W Android head units with CTMP Grand P
    - Open NEMESIS Manager → Install from USB
    - Follow installation prompts
 
-### Adding Custom Tracks (e.g., CTMP Grand Prix)
+### Adding Custom Tracks
 
 Before building, add your track JSON files:
 
@@ -60,7 +61,7 @@ Before building, add your track JSON files:
    ```
 
 2. **Add your track data** (place `.json` files here):
-   - `ctmp_grand_prix.json` - CTMP Grand Prix Circuit with real OSM coordinates
+   - Example format files shown below
    - Any additional tracks in the same format
 
 3. **Rebuild APK** to include new tracks:
@@ -84,9 +85,9 @@ If you prefer direct installation (no NEMESIS):
 ### Starting a Lap Session
 
 1. Launch **HMG-ElantraN-TrackMaps** from app drawer
-2. Use track spinner to select **Canadian Tire Motorsports Park**
+2. Use track spinner to select desired circuit
 3. App enters fullscreen landscape mode
-4. Drive along the CTMP Grand Prix Circuit
+4. Drive along the track
 5. Laps are detected automatically when you cross start/finish line
 
 ### Track Data Format
@@ -98,19 +99,20 @@ The app expects JSON files in `assets/tracks/` directory with this structure:
   "name": "Track Name",
   "alternateNames": ["Alias1", "Alias2"],
   "start_finish": {
-    "lat1": 44.046353,
-    "lon1": -78.669682,
-    "lat2": 44.042658,
-    "lon2": -78.67279
+    "lat1": <latitude>,
+    "lon1": <longitude>,
+    "lat2": <latitude>,
+    "lon2": <longitude>
   },
-  "min_lap_seconds": 45,
+  "min_lap_seconds": <expected_min_lap>,
   "outline": [
-    ["lat1", "lon1"],
-    ["lat2", "lon2"],
+    ["lat", "lon"],
     ...
   ]
 }
 ```
+
+Add your track JSON files to this directory before building the APK.
 
 ### Adding New Tracks
 
@@ -146,10 +148,10 @@ Status bar shows current GPS accuracy (± meters). Typical driving conditions:
 ## File Structure
 
 ```
-D:\Users\Angus\Documents\HMG-ElantraN-TrackMaps\
+YOUR-PROJECT-DIRECTORY/
 ├── NEMESIS.data              # Metadata for bypass installation
 ├── README.md                 # This documentation
-├── AGENTS.md                 # Development guidelines
+├── AGENTS.md                 # Development guidelines (optional)
 ├── .gitignore                # Git ignore rules
 │
 ├── app/
@@ -168,13 +170,14 @@ D:\Users\Angus\Documents\HMG-ElantraN-TrackMaps\
 │   │               └── activity_main.xml
 │   │
 │   └── assets/tracks/        # JSON track data files
-│       ├── ctmp_grand_prix.json  ← CTMP Grand Prix Circuit (NEW)
-│       ├── sample_track.json    ← Development test track
-│       └── [user_imported_*.json]  ← USB imported tracks
+│       ├── [your-track-name].json  ← Add your tracks here
+│       └── sample_track.json    ← Development test track
 │
-└── app/build/outputs/apk/debug/   # Built APK location
+└── app/build/outputs/apk/debug/   # Built APK location (after build)
     └── app-debug.apk
 ```
+
+**Note**: Replace `[your-project-directory]` with your cloned repository path. The `app/tracks/` directory accepts any `.json` files matching the track format.
 
 ## Build Requirements
 
@@ -188,9 +191,11 @@ D:\Users\Angus\Documents\HMG-ElantraN-TrackMaps\
 ### Windows Build Command
 
 ```powershell
-cd "D:\Users\Angus\Documents\HMG-ElantraN-TrackMaps"
-.\gradlew assembleDebug
+cd "YOUR-PROJECT-DIRECTORY"  # Replace with your cloned repo path
+gradlew assembleDebug
 ```
+
+Replace `YOUR-PROJECT-DIRECTORY` with the actual path where you cloned this repository.
 
 ### Linux/Mac Build Command
 
@@ -234,7 +239,7 @@ app/build/outputs/apk/debug/app-debug.apk → app/TrackTimer.apk
 
 | Issue | Solution |
 |-------|----------|
-| Track coordinates incorrect | Verify CTMP GP track JSON has correct geometry |
+| Track coordinates incorrect | Verify your track JSON geometry matches actual circuit |
 | GPS drift in tunnels | Wait until signal returns, then lap will be detected |
 | Wrong start/finish point | Check that lat1/lon1 and lat2/lon2 define correct line |
 
@@ -246,34 +251,19 @@ app/build/outputs/apk/debug/app-debug.apk → app/TrackTimer.apk
 - Rebuild APK with clean Gradle cache: `gradle clean assembleDebug`
 - Check USB drive is FAT32/exFAT (not NTFS/HFS+)
 
-## Track Coordinates (CTMP Grand Prix)
+## Track Coordinates
 
-### Location Details
+Follow the "Adding Custom Tracks" section to add your own circuits. Each track JSON should include:
 
-- **Official Name**: Canadian Tire Motorsports Park
-- **Common Names**: Mosport, CTMP
-- **Location**: Clarington, Ontario, Canada
-- **Coordinates**: ~44.05°N, -78.68°W
-
-### Circuit Characteristics
-
-- **Type**: Grand Prix street circuit
-- **Length**: 3,957 meters (2.459 miles)
-- **Direction**: Clockwise
-- **Turns**: 10 turns total
-- **Surface**: Asphalt
-- **Lap Time Range**: 
-  - F1: ~42-46 seconds
-  - Can-Am: ~38-45 seconds
-  - Production cars: ~40-50 seconds
-
-### Start/Finish Line Area
-
-Located at southern end of circuit between turns 1 and 10, adjacent to pit lane facilities. Coordinates are extracted from actual OSM track geometry data.
+- **name**: Track display name
+- **alternateNames**: Common aliases or nicknames
+- **start_finish**: Start/finish line coordinates (lat1/lon1, lat2/lon2)
+- **min_lap_seconds**: Expected minimum lap time in seconds
+- **outline**: Array of coordinate points forming the track perimeter
 
 ## License & Attribution
 
-This project is provided for use on HMG-ElantraN (Hyundai/Kia Gen5W head unit) systems. Track coordinates for CTMP Grand Prix Circuit were sourced from OpenStreetMap. GPS boundary and location data © OpenStreetMap contributors.
+This project is provided for use on HMG-ElantraN (Hyundai/Kia Gen5W head unit) systems. Track data contributions are welcome - follow the "Adding Custom Tracks" section above to add your own circuits.
 
 ## Support & Issues
 
@@ -286,6 +276,6 @@ For technical issues:
 ---
 
 **Last Updated**: December 2026  
-**Track Data Source**: OpenStreetMap (CTMP Grand Prix Circuit geometry)  
+**Track Data Source**: Provided by contributors (see "Adding Custom Tracks" section)  
 **Minimum Android API**: 19 (KitKat)  
 **Target SDK**: 28 (Pie/Android 9)
