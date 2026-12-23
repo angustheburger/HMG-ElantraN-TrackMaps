@@ -20,33 +20,62 @@ Offline GPS lap timer for Hyundai/Kia Gen5W Android head units with CTMP Grand P
 
 ## Quick Start
 
-### Installation via NEMESIS Manager (Recommended)
+### Building from Source (Required for Custom Tracks)
 
-1. **Build the APK** (requires Java 17, Gradle 8.11.1+, Android SDK 28):
+**All users must build the APK locally after cloning.** Do not use pre-built binaries.
+
+1. **Clone or download this repository** to your build machine:
    ```bash
-   cd D:\Users\Angus\Documents\HMG-ElantraN-TrackMaps
+   git clone https://github.com/angustheburger/HMG-ElantraN-TrackMaps.git
+   cd HMG-ElantraN-TrackMaps
+   ```
+
+2. **Build the APK** (requires Java 17, Gradle 8.11.1+, Android SDK 28):
+   ```bash
    gradle assembleDebug
    ```
 
-2. **Prepare installation package**:
+3. **Prepare installation package**:
    ```powershell
-   # Copy the built APK to app/ directory
+   # Copy the built APK to app/ directory (required for NEMESIS)
    copy "app\build\outputs\apk\debug\app-debug.apk" "app\TrackTimer.apk" -Force
    
    # Create zip with preserved paths
    Compress-Archive -Path "NEMESIS.data","app" -DestinationPath "TrackTimer-NEMESIS.zip" -Force -LiteralPath
    ```
 
-3. **Install on head unit**:
+4. **Install on head unit**:
    - Copy `TrackTimer-NEMESIS.zip` to USB drive
    - Insert USB into head unit
    - Open NEMESIS Manager → Install from USB
    - Follow installation prompts
 
-### Direct APK Installation (Alternative)
+### Adding Custom Tracks (e.g., CTMP Grand Prix)
 
-1. Build APK using Gradle as shown above
-2. Copy `app/build/outputs/apk/debug/app-debug.apk` to USB drive
+Before building, add your track JSON files:
+
+1. **Navigate to tracks directory**:
+   ```bash
+   cd app/src/main/assets/tracks
+   ```
+
+2. **Add your track data** (place `.json` files here):
+   - `ctmp_grand_prix.json` - CTMP Grand Prix Circuit with real OSM coordinates
+   - Any additional tracks in the same format
+
+3. **Rebuild APK** to include new tracks:
+   ```bash
+   gradle clean assembleDebug
+   ```
+
+4. **Package and install** as shown above
+
+### Alternative: Direct APK Installation
+
+If you prefer direct installation (no NEMESIS):
+
+1. Build APK as shown above
+2. Copy `app/build/outputs/apk/debug/app-debug.apk` directly to USB drive
 3. On head unit: File Manager → Open `.apk` file directly
 4. Grant permissions if prompted
 
