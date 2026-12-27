@@ -1,0 +1,827 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Track Mapper - Final Fix</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <style>
+        body { margin: 0; padding-top: 50px; background: white; font-family: Arial, sans-serif; }
+        #toolbar { position: fixed; top: 0; left: 0; width: 100%; background: #2c3e50; padding: 8px; z-index: 9999; }
+        #toolbar h3 { color: white; margin-bottom: 8px; font-size: 16px; }
+        .buttons { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        button { padding: 8px 14px; background: #3498db; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 13px; min-height: 30px; }
+        button:hover { background: #2980b9; }
+        .danger-btn { background: #e74c3c !important; }
+        .danger-btn:hover { background: #c0392b !important; }
+        #map { width: 100%; height: calc(100vh - 50px); z-index: 1; cursor: crosshair; background: #ccc; }
+        #status { position: fixed; bottom: 10px; right: 12px; background: rgba(44,62,80,0.95); color: white; padding: 10px 14px; border-radius: 6px; z-index: 10000; font-size: 12px; max-width: 300px; display: none; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
+        #previewModal { position: fixed; inset: 0; z-index: 11000; display: none; align-items: center; justify-content: center; padding: 16px; background: rgba(0,0,0,0.75); }
+        #previewPanel { width: min(720px, 95vw); max-height: 95vh; overflow-y: auto; box-sizing: border-box; padding: 16px; background: #202a33; border-radius: 8px; color: white; display: flex; flex-direction: column; }
+        #trackPreview { max-width: 100%; max-height: 60vh; object-fit: contain; border-radius: 4px; margin: 10px 0; }
+        #coordModal { position: fixed; inset: 0; z-index: 12000; display: none; align-items: center; justify-content: center; padding: 16px; background: rgba(0,0,0,0.75); }
+        #coordModalPanel { width: min(400px, 95vw); padding: 20px; background: #202a33; border-radius: 8px; color: white; box-shadow: 0 4px 12px rgba(0,0,0,0.5); }
+        #coordModal input { width: 100%; padding: 10px; margin: 10px 0; border-radius: 4px; border: 1px solid #444; background: #333; color: white; }
+        #coordModal .modal-buttons { display: flex; gap: 10px; margin-top: 15px; }
+        #coordModal .modal-buttons button { flex: 1; }
+    </style>
+</head>
+<body id="app-body">
+
+<div id="toolbar">
+    <h3>Track Mapper</h3>
+    <div class="buttons">
+        <button onclick="resetApp()" style="background:#27ae60;min-height:30px;">Start Fresh</button>
+        <button onclick="undoLastPoint()" class="danger-btn" style="min-height:30px">Undo Last Point</button>
+        <button onclick="enterDrawingMode()" id="startBtn" class="danger-btn" style="display:none;min-height:30px">Start Drawing</button>
+        <button onclick="exitDrawingMode()" style="background:#95a5a6;min-height:30px">Stop / Validate</button>
+        <button onclick="exportTrackCombined()" style="background:#f39c12;min-height:30px">Export Track (JSON + Preview)</button>
+        <button onclick="exportPNG()" style="background:#f39c12;min-height:30px">Preview PNG</button>
+        <button onclick="showCoordinateModal()" style="background:#16a085;min-height:30px">Track Coordinates</button>
+    </div>
+    <div style="color: #ecf0f1; font-size: 11px; margin-top: 4px; padding: 0 8px;">
+        Note: 1st point anchors a derived 5 m timing line perpendicular to point 0 -> point 1. Final point only visually closes the outline when within 100 m.
+    </div>
+</div>
+
+<div id="coordModal" role="dialog" aria-modal="true" aria-label="Enter Coordinates" onclick="if(event.target===this) closeCoordinateModal()">
+    <div id="coordModalPanel">
+        <h3>Track Coordinates</h3>
+        <label>Coordinates</label>
+        <input type="text" id="coordInput" placeholder="e.g. 44.30589151301257, -79.75177771882205">
+        <div class="modal-buttons">
+            <button onclick="centerMap()" style="background:#27ae60">Center Map</button>
+            <button onclick="closeCoordinateModal()" style="background:#7f8c8d">Cancel</button>
+        </div>
+    </div>
+</div>
+
+        <div id="previewModal" role="dialog" aria-modal="true" aria-label="Track preview" onclick="if(event.target===this) closeTrackPreview()">
+    <div id="previewPanel">
+        <h3>Track Preview</h3>
+        <div style="margin-bottom: 10px;">
+            <label for="trackName" style="font-size: 14px;">Track Name:</label>
+            <input type="text" id="trackName" value="User-Defined Track" style="width: 80%; padding: 5px; border-radius: 4px; border: 1px solid #ccc; background: #333; color: white;">
+        </div>
+        <img id="trackPreview" alt="Preview of the drawn track">
+        <div class="buttons" style="margin-top:12px">
+            <button onclick="downloadTrackPreview()" style="background:#27ae60">Download PNG</button>
+            <button onclick="finalExport()" style="background:#e67e22">Final Export</button>
+            <button onclick="resumeEdit()" style="background:#3498db">Edit</button>
+            <button onclick="closeTrackPreview()" style="background:#7f8c8d">Close</button>
+        </div>
+    </div>
+</div>
+
+<div id="map"></div>
+<div id="status"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+/**
+ * Track Mapper - Final Fixed Version
+ * 
+ * FIXES:
+ * 1. Reliable Undo: Now uses a dedicated `markers` array to track and remove 
+ *    exactly the last added marker, preventing "zombie" dots.
+ * 2. Persistent Indexing: Each marker stores its array index.
+ * 3. Polyline Rebuilds: Forced rebuild on every change.
+ */
+
+let map;
+let points = [];
+let markers = []; // Track markers explicitly for reliable removal
+let polyline = null;
+let drawingMode = false;
+let trackPreviewDataUrl = null;
+let finalExportInProgress = false;
+
+function showStatus(msg) {
+    const statusEl = document.getElementById('status');
+    statusEl.textContent = msg;
+    statusEl.style.display = 'block';
+    setTimeout(function() {
+        statusEl.style.display = 'none';
+    }, 5000);
+}
+
+function sanitizeName(value) {
+    const cleaned = String(value || 'User-Defined Track').trim()
+        .replace(/[^\w\s-]/g, '')
+        .replace(/\s+/g, '-');
+    return cleaned || 'User-Defined Track';
+}
+
+function setStartButtonVisible(visible) {
+    const startBtn = document.getElementById('startBtn');
+    if (startBtn) startBtn.style.display = visible ? 'inline-block' : 'none';
+}
+
+function invalidatePreview() {
+    trackPreviewDataUrl = null;
+    const previewImg = document.getElementById('trackPreview');
+    if (previewImg) previewImg.src = '';
+}
+
+// Visual closure only: first point is appended when the last point is
+// within 100 m of it. Raw GPS points are never altered by this test.
+function shouldCloseOutline(first, last) {
+    return !!first && !!last
+        && gapMetersBetween(first, last) < 100
+        && (first[0] !== last[0] || first[1] !== last[1]);
+}
+
+// Raw GPS outline, preserved in order, with the first point appended
+// only as a visual closure (see shouldCloseOutline).
+function buildClosedOutline(sourcePoints) {
+    const outline = sourcePoints.map(function(p) { return [parseFloat(p[0]), parseFloat(p[1])]; });
+    if (sourcePoints.length >= 2 && shouldCloseOutline(sourcePoints[0], sourcePoints[sourcePoints.length - 1])) {
+        outline.push([parseFloat(sourcePoints[0][0]), parseFloat(sourcePoints[0][1])]);
+    }
+    return outline;
+}
+
+// Distance between two [lat, lon] points in metres, using the same
+// 111000 m-per-degree latitude scale everywhere and a cosine-corrected
+// longitude scale. Used only for the <100 m visual-closure test; the
+// raw GPS points themselves are never altered by it.
+function gapMetersBetween(first, last) {
+    const lat1 = parseFloat(first[0]);
+    const lon1 = parseFloat(first[1]);
+    const lat2 = parseFloat(last[0]);
+    const lon2 = parseFloat(last[1]);
+    const latMeters = Math.abs(lat2 - lat1) * 111000;
+    const lonMeters = Math.abs(lon2 - lon1) * 111000 * Math.cos(((lat1 + lat2) / 2) * Math.PI / 180);
+    return Math.sqrt(latMeters * latMeters + lonMeters * lonMeters);
+}
+
+function init() {
+    console.log('Initializing Map...');
+    map = L.map('map').setView([44.05, -78.67], 14);
+    
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+        attribution: '© Esri',
+        maxZoom: 19,
+        minZoom: 3
+    }).addTo(map);
+
+    L.control.zoom({ position: 'bottomright' }).addTo(map);
+    
+    map.on('dragstart', function() { return false; });
+
+    map.on('click', function(e) {
+        handleMapClick(e);
+    });
+
+    setStartButtonVisible(true);
+    console.log('Map ready for clicks.');
+}
+
+function handleMapClick(e) {
+    if (!drawingMode || !map || !e || !e.latlng) return false;
+
+    const latLng = L.latLng(e.latlng.lat.toFixed(6), e.latlng.lng.toFixed(6));
+    const pointIndex = points.length;
+    points.push([latLng.lat.toFixed(6), latLng.lng.toFixed(6)]);
+
+    console.log('Added point at index:', pointIndex);
+
+    // Prefer CircleMarker; fall back to a standard marker if it is
+    // unavailable or does not expose a dragging handler.
+    let marker = null;
+    try {
+        marker = L.circleMarker(latLng, {
+            radius: 8,
+            fillColor: '#e74c3c',
+            color: 'white',
+            weight: 2,
+            opacity: 1,
+            fillOpacity: 0.8
+        }).addTo(map);
+    } catch (err) {
+        console.warn('CircleMarker failed, falling back to standard marker', err);
+        marker = null;
+    }
+
+    if (!marker || typeof marker.dragging === 'undefined' || marker.dragging === null) {
+        if (marker) {
+            try { map.removeLayer(marker); } catch (err) { /* marker already removed */ }
+        }
+        try {
+            marker = L.marker(latLng, {
+                icon: L.divIcon({
+                    className: 'custom-red-dot',
+                    html: '<div style="width:16px;height:16px;background:#e74c3c;border:2px solid white;border-radius:50%;box-shadow:0 2px 4px rgba(0,0,0,0.3);"></div>'
+                })
+            }).addTo(map);
+        } catch (err) {
+            console.warn('Standard marker fallback failed', err);
+            marker = null;
+        }
+    }
+
+    // Keep points and markers in sync: if no marker could be created,
+    // roll back the point instead of leaving an un-removable point behind.
+    if (!marker) {
+        points.pop();
+        showStatus('✗ Could not create point marker; point not added.');
+        return false;
+    }
+
+    // Store the array index directly on the marker object
+    marker.pointIndex = pointIndex;
+    try {
+        if (marker.dragging) marker.dragging.enable();
+    } catch (err) {
+        console.warn('Could not enable marker dragging', err);
+    }
+
+    marker.on('dragend', function() {
+        if (!marker.dragging || marker.pointIndex === undefined || marker.pointIndex >= points.length) return;
+        const newPos = marker.getLatLng();
+        // Update the specific index in the points array
+        points[marker.pointIndex] = [newPos.lat.toFixed(6), newPos.lng.toFixed(6)];
+        updatePolyline();
+        showStatus('✓ Point moved!');
+    });
+
+    markers.push(marker); // Track marker for undo
+    updatePolyline();
+    showStatus('✓ Point added! Points: ' + points.length);
+    return false;
+}
+
+function updatePolyline() {
+    if (!map) return;
+    // Any point change makes a cached preview stale.
+    invalidatePreview();
+    if (polyline) {
+        map.removeLayer(polyline);
+        polyline = null;
+    }
+    if (points.length === 0) return;
+
+    var allLatLngs = [];
+    for (var i = 0; i < points.length; i++) {
+        allLatLngs.push(L.latLng(points[i][0], points[i][1]));
+    }
+
+    // Visual closure only: append the first point when the last point is
+    // within 100 m of it. The stored raw GPS points are unchanged.
+    if (points.length >= 2 && shouldCloseOutline(points[0], points[points.length - 1])) {
+        allLatLngs.push(L.latLng(points[0][0], points[0][1]));
+    }
+
+    polyline = L.polyline(allLatLngs, { color: '#e74c3c', weight: 5, opacity: 0.8 }).addTo(map);
+}
+
+function undoLastPoint() {
+    if (points.length === 0) {
+        showStatus('Nothing to undo');
+        return false;
+    }
+
+    // Remove exactly the marker for the last point, preferring its
+    // stored pointIndex so a desync does not remove the wrong marker.
+    const lastIndex = points.length - 1;
+    const markerIndex = markers.findIndex(function(m) { return m && m.pointIndex === lastIndex; });
+    let removedMarker = null;
+    if (markerIndex >= 0) {
+        removedMarker = markers.splice(markerIndex, 1)[0];
+    } else if (markers.length > 0) {
+        removedMarker = markers.pop();
+    }
+    if (removedMarker && map) {
+        try { map.removeLayer(removedMarker); } catch (err) { /* marker already removed */ }
+    }
+
+    // Remove point from array
+    points.pop();
+
+    // Rebuild polyline
+    updatePolyline();
+
+    showStatus('✓ Point removed! Points: ' + points.length);
+    return false;
+}
+
+function clearMarkers() {
+    if (!map) return;
+    const layersToRemove = [];
+    map.eachLayer(function(layer) {
+        if (layer instanceof L.CircleMarker || (layer instanceof L.Marker && layer.options.icon && layer.options.icon.className === 'custom-red-dot')) {
+            layersToRemove.push(layer);
+        }
+    });
+    layersToRemove.forEach(layer => map.removeLayer(layer));
+}
+
+function resetApp() {
+    drawingMode = false;
+    invalidatePreview();
+    points = [];
+    for (const m of markers) {
+        if (m && map) {
+            try { map.removeLayer(m); } catch (err) { /* marker already removed */ }
+        }
+    }
+    markers = [];
+
+    if (polyline && map) {
+        map.removeLayer(polyline);
+        polyline = null;
+    }
+
+    clearMarkers();
+    setStartButtonVisible(true);
+
+    showStatus('Map ready. Click "Start Drawing" to begin.');
+}
+
+function enterDrawingMode() {
+    drawingMode = true;
+    invalidatePreview();
+    // Start Drawing resumes when points already exist (e.g. after a
+    // validation failure or preview Close), preserving markers and the
+    // polyline. Start Fresh (resetApp) is the destructive clear.
+    if (points.length === 0) {
+        points = [];
+        for (const m of markers) {
+            if (m && map) {
+                try { map.removeLayer(m); } catch (err) { /* marker already removed */ }
+            }
+        }
+        markers = [];
+        clearMarkers();
+        if (polyline && map) {
+            map.removeLayer(polyline);
+            polyline = null;
+        }
+    }
+
+    setStartButtonVisible(false);
+
+    document.body.style.cursor = 'crosshair';
+    const mapEl = document.getElementById('map');
+    if (mapEl) mapEl.style.cursor = 'crosshair';
+
+    showStatus(points.length
+        ? '✓ Drawing resumed - edit the existing points.'
+        : '📍 DRAWING MODE - 1st point anchors the derived 5 m timing line (perpendicular to point 0 -> point 1). Final point only visually closes the outline when within 100 m.');
+}
+
+function getSmoothedPoints(points) {
+    // Return a copy for short tracks too, so callers never mutate the
+    // global `points` array when appending a visual closure.
+    if (points.length < 3) return points.map(function(p) { return [p[0], p[1]]; });
+    let current = points.map(p => [parseFloat(p[0]), parseFloat(p[1])]);
+    
+    // Perform 4 passes of Chaikin subdivision for much stronger corner smoothing
+    for (let pass = 0; pass < 4; pass++) {
+        let next = [];
+        next.push(current[0]);
+        for (let i = 0; i < current.length - 1; i++) {
+            const p1 = current[i];
+            const p2 = current[i + 1];
+            const q1 = [0.75 * p1[0] + 0.25 * p2[0], 0.75 * p1[1] + 0.25 * p2[1]];
+            const q2 = [0.25 * p1[0] + 0.75 * p2[0], 0.25 * p1[1] + 0.75 * p2[1]];
+            next.push(q1);
+            next.push(q2);
+        }
+        next.push(current[current.length - 1]);
+        current = next;
+    }
+    return current.map(p => [p[0].toFixed(6), p[1].toFixed(6)]);
+}
+
+function validateTrack() {
+    if (points.length < 3) {
+        showStatus('✗ Need at least 3 points');
+        return false;
+    }
+
+    const gapMeters = gapMetersBetween(points[0], points[points.length - 1]);
+    
+    showStatus('Closing loop... Gap: ' + gapMeters.toFixed(2) + 'm. Place final point across track at start/finish line.');
+
+    if (gapMeters < 100) {
+        showStatus('✓ Loop closed! Downloading track.json and PNG...');
+        return true;
+    } else {
+        showStatus('✗ Need <100m gap. Place final point across track at start/finish line.');
+        return false;
+    }
+}
+
+function exitDrawingMode() {
+    drawingMode = false;
+
+    document.body.style.cursor = 'default';
+    const mapEl = document.getElementById('map');
+    if (mapEl) mapEl.style.cursor = 'default';
+    // Show Start Drawing so a validation failure can be resumed
+    // without the destructive Start Fresh reset.
+    setStartButtonVisible(true);
+
+    exportTrackCombined();
+    return false;
+}
+
+function exportPNG() {
+    if (generatePreview()) {
+        document.getElementById('previewModal').style.display = 'flex';
+        showStatus('✓ Track preview ready. Download the PNG from the preview window if you want to save it.');
+        return true;
+    }
+    setStartButtonVisible(true);
+    return false;
+}
+
+function downloadTrackPreview() {
+    if (!trackPreviewDataUrl) {
+        showStatus('✗ Preview is out of date. Generate a fresh preview before downloading.');
+        return false;
+    }
+    const nameEl = document.getElementById('trackName');
+    if (!nameEl) return false;
+    const name = sanitizeName(nameEl.value);
+    const a = document.createElement('a');
+    a.href = trackPreviewDataUrl;
+    a.download = name + '.png';
+    a.click();
+    showStatus('✓ PNG downloaded!');
+    return true;
+}
+
+function closeTrackPreview() {
+    const previewModal = document.getElementById('previewModal');
+    if (previewModal) previewModal.style.display = 'none';
+    // Preview data is still valid, but Start Drawing must be available
+    // so Close does not strand the user behind Start Fresh.
+    setStartButtonVisible(true);
+}
+
+function exportTrackCombined() {
+    if (!validateTrack()) {
+        setStartButtonVisible(true);
+        return false;
+    }
+    // Label promises JSON + Preview: download the JSON, then open a
+    // freshly generated preview whose Final Export produces the ZIP.
+    if (!downloadJSON()) {
+        setStartButtonVisible(true);
+        return false;
+    }
+    return exportPNG();
+}
+
+function buildTrackData(name) {
+    if (points.length < 2) return null;
+    // Derived timing line: anchored at point 0, 5 m wide, perpendicular
+    // to point 0 -> point 1 (see getTimingLineEndpoints).
+    const timing = getTimingLineEndpoints();
+    if (!timing) return null;
+    return {
+        name: name,
+        start_finish: {
+            lat1: timing.lat1,
+            lon1: timing.lon1,
+            lat2: timing.lat2,
+            lon2: timing.lon2
+        },
+        min_lap_seconds: 50,
+        outline: buildClosedOutline(points)
+    };
+}
+
+function downloadJSON() {
+    if (points.length < 2) {
+        showStatus('✗ Need at least 2 points for JSON export');
+        return false;
+    }
+    const nameEl = document.getElementById('trackName');
+    if (!nameEl) return false;
+    const name = sanitizeName(nameEl.value);
+    const data = buildTrackData(name);
+    if (!data) {
+        showStatus('✗ Cannot derive timing line from first two points');
+        return false;
+    }
+
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name + '.json';
+    a.click();
+    setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+    showStatus('✓ JSON downloaded!');
+    return true;
+}
+
+function getTimingLineEndpoints() {
+    if (points.length < 2) return null;
+    const p0 = [parseFloat(points[0][0]), parseFloat(points[0][1])];
+    const p1 = [parseFloat(points[1][0]), parseFloat(points[1][1])];
+
+    const dLat = p1[0] - p0[0];
+    const dLon = p1[1] - p0[1];
+
+    const lonScale = 111000 * Math.cos(p0[0] * Math.PI / 180);
+    const mLat = dLat * 111000;
+    const mLon = dLon * lonScale;
+
+    // Perpendicular vector in meters, in (east, north) components:
+    // rotating (mLon, mLat) by 90 degrees gives (-mLat, mLon).
+    const vx = -mLat;
+    const vy = mLon;
+    const magnitude = Math.sqrt(vx * vx + vy * vy);
+
+    if (magnitude === 0) return null;
+
+    const ux = vx / magnitude;
+    const uy = vy / magnitude;
+
+    const halfWidth = 2.5; // 5m total width / 2
+
+    const lat1 = p0[0] + (halfWidth * uy) / 111000;
+    const lon1 = p0[1] + (halfWidth * ux) / lonScale;
+    const lat2 = p0[0] - (halfWidth * uy) / 111000;
+    const lon2 = p0[1] - (halfWidth * ux) / lonScale;
+
+    return {
+        lat1, lon1,
+        lat2, lon2
+    };
+}
+
+function showCoordinateModal() {
+    document.getElementById('coordModal').style.display = 'flex';
+}
+
+function closeCoordinateModal() {
+    document.getElementById('coordModal').style.display = 'none';
+}
+
+function centerMap() {
+    if (!map) {
+        showStatus('✗ Map is not ready yet.');
+        return false;
+    }
+    const inputEl = document.getElementById('coordInput');
+    if (!inputEl) return false;
+    const parts = inputEl.value.split(',').map(s => s.trim());
+    // Require complete numeric tokens: parseFloat alone would accept
+    // trailing junk such as "44.5abc".
+    const numericPattern = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+    if (parts.length !== 2 || !numericPattern.test(parts[0]) || !numericPattern.test(parts[1])) {
+        showStatus('✗ Please enter coordinates as "lat, lon"');
+        return false;
+    }
+
+    const lat = parseFloat(parts[0]);
+    const lon = parseFloat(parts[1]);
+
+    if (isNaN(lat) || lat < -90 || lat > 90 || isNaN(lon) || lon < -180 || lon > 180) {
+        showStatus('✗ Invalid coordinates. Lat: -90..90, Lon: -180..180');
+        return false;
+    }
+
+    map.setView([lat, lon], 16);
+    closeCoordinateModal();
+    showStatus('✓ Map centered.');
+    return true;
+}
+
+function resumeEdit() {
+    closeTrackPreview();
+    invalidatePreview();
+    drawingMode = true;
+    setStartButtonVisible(false);
+    document.body.style.cursor = 'crosshair';
+    const mapEl = document.getElementById('map');
+    if (mapEl) mapEl.style.cursor = 'crosshair';
+    showStatus('✓ Resumed editing.');
+}
+
+function finalExport() {
+    if (finalExportInProgress) return false;
+    if (!validateTrack()) {
+        showStatus('✗ Cannot export: track not closed.');
+        return false;
+    }
+    if (typeof JSZip === 'undefined') {
+        showStatus('✗ ZIP export is unavailable. Check the internet connection and preview again.');
+        return false;
+    }
+    // Never export a stale PNG: regenerate when the cached preview is
+    // missing, and reject clearly if regeneration fails.
+    if (!trackPreviewDataUrl && !generatePreview()) {
+        showStatus('✗ Preview could not be regenerated; Final Export cancelled.');
+        return false;
+    }
+    if (!trackPreviewDataUrl || typeof trackPreviewDataUrl !== 'string'
+        || trackPreviewDataUrl.indexOf('data:image/png;base64,') !== 0) {
+        showStatus('✗ Preview data is missing or invalid; Final Export cancelled.');
+        return false;
+    }
+    const nameEl = document.getElementById('trackName');
+    if (!nameEl) return false;
+    const name = sanitizeName(nameEl.value);
+    const data = buildTrackData(name);
+    if (!data) {
+        showStatus('✗ Cannot derive timing line from first two points');
+        return false;
+    }
+
+    const jsonBlob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+
+    let pngBlob;
+    try {
+        const base64Data = trackPreviewDataUrl.split(',')[1];
+        if (!base64Data) throw new Error('Missing PNG base64 data');
+        pngBlob = new Blob([Uint8Array.from(atob(base64Data), c => c.charCodeAt(0))], { type: 'image/png' });
+    } catch (error) {
+        console.error('ZIP export failed: invalid preview data', error);
+        showStatus('✗ Preview data is invalid; Final Export cancelled.');
+        return false;
+    }
+
+    finalExportInProgress = true;
+    const zip = new JSZip();
+    zip.file(name + '.json', jsonBlob);
+    zip.file(name + '.png', pngBlob);
+
+    zip.generateAsync({type: 'blob'}).then(function(content) {
+        finalExportInProgress = false;
+        const url = URL.createObjectURL(content);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name + '.zip';
+        a.click();
+        setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+        showStatus('✓ ZIP exported!');
+        closeTrackPreview();
+    }).catch(function(error) {
+        finalExportInProgress = false;
+        console.error('ZIP export failed:', error);
+        showStatus('✗ ZIP export failed.');
+    });
+    return true;
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    init();
+});
+
+function generatePreview() {
+    if (points.length < 2) {
+        showStatus('✗ Need at least 2 points for PNG');
+        return false;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 1200;
+    canvas.height = 1200;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = 'rgb(10, 15, 20)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.fillStyle = 'white';
+    ctx.font = '20px Arial';
+    ctx.fillText('User-Defined Track', 50, 50);
+
+    let minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity;
+    points.forEach(p => {
+        const lat = parseFloat(p[0]);
+        const lon = parseFloat(p[1]);
+        if (lat < minLat) minLat = lat;
+        if (lat > maxLat) maxLat = lat;
+        if (lon < minLon) minLon = lon;
+        if (lon > maxLon) maxLon = lon;
+    });
+
+    const latRange = maxLat - minLat;
+    const lonRange = maxLon - minLon;
+    // Latitude-aware longitude scaling: one degree of longitude is
+    // cos(latitude) times as wide as one degree of latitude, so the
+    // rendered geometry and timing overlay stay geographically correct.
+    const lonScaleFactor = Math.max(Math.abs(Math.cos(((minLat + maxLat) / 2) * Math.PI / 180)), 0.0001);
+    const padding = 40;
+    const availableSize = canvas.width - 2 * padding;
+    const scale = Math.min(availableSize / (latRange || 1), availableSize / ((lonRange * lonScaleFactor) || 1));
+
+    const centerX = canvas.width / 2;
+    const centerY = canvas.height / 2;
+
+    const getX = (lon) => centerX + (lon - (minLon + maxLon) / 2) * scale * lonScaleFactor;
+    const getY = (lat) => centerY - (lat - (minLat + maxLat) / 2) * scale;
+
+    // Clone smoothed points before appending a closure: getSmoothedPoints
+    // may return a copy, but never mutate the global `points` array here.
+    const smoothedPoints = getSmoothedPoints(points).map(function(p) { return [p[0], p[1]]; });
+
+    // PNG visual closure only: close the smoothed outline when the last
+    // raw point is within 100 m of the first. Raw `points` are unchanged.
+    if (points.length >= 2 && shouldCloseOutline(points[0], points[points.length - 1])) {
+        smoothedPoints.push([parseFloat(smoothedPoints[0][0]), parseFloat(smoothedPoints[0][1])]);
+    }
+
+    // --- Supersampling for the track path ---
+    const supersampleFactor = 3;
+    const offscreenCanvas = document.createElement('canvas');
+    offscreenCanvas.width = canvas.width * supersampleFactor;
+    offscreenCanvas.height = canvas.height * supersampleFactor;
+    const offCtx = offscreenCanvas.getContext('2d');
+
+    // Scale functions for offscreen canvas (same latitude-aware scaling)
+    const getXOff = (lon) => (centerX * supersampleFactor) + (lon - (minLon + maxLon) / 2) * (scale * lonScaleFactor * supersampleFactor);
+    const getYOff = (lat) => (centerY * supersampleFactor) - (lat - (minLat + maxLat) / 2) * (scale * supersampleFactor);
+
+    offCtx.strokeStyle = 'white';
+    offCtx.lineWidth = 12 * supersampleFactor;
+    offCtx.lineJoin = 'round';
+    offCtx.lineCap = 'round';
+    offCtx.beginPath();
+    for (let i = 0; i < smoothedPoints.length; i++) {
+        const x = getXOff(parseFloat(smoothedPoints[i][1]));
+        const y = getYOff(parseFloat(smoothedPoints[i][0]));
+        if (i === 0) offCtx.moveTo(x, y);
+        else offCtx.lineTo(x, y);
+    }
+    offCtx.stroke();
+
+    // Draw the supersampled path onto the main canvas
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(offscreenCanvas, 0, 0, canvas.width, canvas.height);
+
+
+    const timing = getTimingLineEndpoints();
+    if (!timing) {
+        invalidatePreview();
+        return false;
+    }
+
+    const x1 = getX(timing.lon1);
+    const y1 = getY(timing.lat1);
+    const x2 = getX(timing.lon2);
+    const y2 = getY(timing.lat2);
+
+    // Angle of the timing segment
+    const segmentAngle = Math.atan2(y2 - y1, x2 - x1);
+
+    // 1. Draw the start/finish segment
+    // Bright yellow/gold with a dark/black outer casing or outline
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.lineWidth = 8; // Noticeable final width (roughly 5-7px + outline)
+    ctx.strokeStyle = 'black';
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.lineWidth = 5; // Inner yellow/gold line
+    ctx.strokeStyle = '#FFD700'; // Gold
+    ctx.stroke();
+    ctx.restore();
+
+    // 2. Draw the compact black/white checkered stripe
+    // Centered at the midpoint of that segment and oriented 90 degrees perpendicular to the actual start/finish segment
+    const midX = (x1 + x2) / 2;
+    const midY = (y1 + y2) / 2;
+
+    const stripeLength = 40; // ~36-48px long
+    const stripeThickness = 14; // 12-16px thick
+    const checkerSize = 8; // 6-8px checks
+
+    ctx.save();
+    ctx.translate(midX, midY);
+    ctx.rotate(segmentAngle + Math.PI / 2); // Perpendicular to segment
+
+    for (let i = -stripeLength / 2; i < stripeLength / 2; i += checkerSize) {
+        ctx.fillStyle = (Math.floor(i / checkerSize) % 2 === 0) ? 'black' : 'white';
+        ctx.fillRect(i, -stripeThickness / 2, checkerSize, stripeThickness);
+    }
+    ctx.restore();
+
+    // 3. Keep red start dot
+    ctx.fillStyle = 'rgb(255, 75, 70)';
+    ctx.beginPath();
+    ctx.arc(x1, y1, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    trackPreviewDataUrl = canvas.toDataURL('image/png');
+    document.getElementById('trackPreview').src = trackPreviewDataUrl;
+    return true;
+
+}
+</script>
+
+
+</html>
