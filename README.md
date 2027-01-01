@@ -2,6 +2,8 @@
 
 Offline GPS lap timer for Hyundai/Kia Gen5W Android head units (via NEMESIS) and compatible Android devices. Landscape orientation, Circuit Dark UI. No internet connection is required and there is no background service — timing runs only while the app is open.
 
+> **Disclaimer:** This app is intended strictly for use on **closed-course racetracks and sanctioned motorsports events only**. Do not use it on public roads or highways. Drivers are solely responsible for obeying all local laws, maintaining full attention on driving, and operating their vehicle safely. Use at your own risk.
+
 ## Screenshots
 
 ### Home
@@ -221,7 +223,11 @@ gradle assembleDebug
 
 ## License
 
-This project is provided for use on HMG-ElantraN (Hyundai/Kia Gen5W head unit) systems and compatible devices.
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**.
+
+You are free to use, modify, and redistribute this software under the terms of the GPLv3 as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but **WITHOUT ANY WARRANTY**; without even the implied warranty of **MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE**. See the [GNU General Public License v3.0](https://www.gnu.org/licenses/gpl-3.0.en.html) for more details.
 
 Contributions: track data submissions are welcome — add track JSON files following the format above before building.
 
