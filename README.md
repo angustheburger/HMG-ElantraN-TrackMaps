@@ -12,6 +12,14 @@ Offline GPS lap timer for Hyundai/Kia Gen5W Android head units (via NEMESIS) and
 
 ![Timing screen (idle)](screenshots/timing_idle.png)
 
+### Timing (active)
+
+![Timing screen (active)](screenshots/timing_active.png)
+
+### Session Detail
+
+![Session Detail screen](screenshots/session_detail.png)
+
 ## Features
 
 - **GPS lap timing**: laps are detected from start/finish line crossings, with accuracy, distance, and minimum-lap-time filters.

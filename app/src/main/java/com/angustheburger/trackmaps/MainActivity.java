@@ -11,6 +11,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.location.LocationManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -43,9 +46,11 @@ public class MainActivity extends Activity implements LapTimerEngine.Listener {
     private static final int MUTED = 0xFF9AA7B8;
     private static final int HEADER = 0xFF8FA0B5;
     private static final int AMBER = 0xFFF5A524;
+    private static final int N_BLUE = 0xFF5CAEE8;
+    private static final int N_BLUE_DARK = 0xFF2F7EC4;
     private static final int RED = 0xFFE5484D;
     private static final int RED_BRIGHT = 0xFFFF4B46;
-    private static final int SELECTED_BG = 0xFF3A1F25;
+    private static final int SELECTED_BG = 0xFF1A2F44;
     private static final int SECONDARY_FILL = 0xFF1D2633;
     private static final int SECONDARY_BORDER = 0xFF334155;
     private static final int DIVIDER = 0xFF263140;
@@ -58,7 +63,33 @@ public class MainActivity extends Activity implements LapTimerEngine.Listener {
     private List<File> files;
     private ArrayList<String> homeSubtitles = new ArrayList<String>();
     private TextView homeFooter;
+    private View timingGpsDot;
     private TextView timingGpsLabel;
+    private long lastGpsFixElapsedMs;
+    private boolean lastHasAccuracy;
+    private float lastGpsAccuracy = -1f;
+    private int gpsUsedSats;
+    private int gpsVisibleSats;
+    private float gpsAvgSignal;
+    private boolean gpsHasSatData;
+    private boolean gpsProviderEnabled = true;
+    private boolean activityResumed;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable uiTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (!activityResumed || (screen != SCREEN_TIMING && !sessionRunning)) return;
+            if (sessionRunning && engine != null && timerCurrent != null) {
+                long current = engine.getCurrentLapMs();
+                timerCurrent.setText(current == 0 ? "00:00.000" : TrackStorage.format(current));
+            }
+            if (lastGpsFixElapsedMs > 0
+                    && SystemClock.elapsedRealtime() - lastGpsFixElapsedMs > 4000L) {
+                updateGpsIndicator(screen == SCREEN_TIMING);
+            }
+            uiHandler.postDelayed(this, 100L);
+        }
+    };
     private String selectedFileName = "";
     private String selectedTrack = "";
     private TrackModel currentTrack;
@@ -147,7 +178,7 @@ public class MainActivity extends Activity implements LapTimerEngine.Listener {
 
     private GradientDrawable primaryBackground() {
         GradientDrawable background = new GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT, new int[]{RED, 0xFFC81E2E});
+                GradientDrawable.Orientation.LEFT_RIGHT, new int[]{N_BLUE, N_BLUE_DARK});
         background.setCornerRadius(dp(12));
         return background;
     }
@@ -170,7 +201,7 @@ public class MainActivity extends Activity implements LapTimerEngine.Listener {
     private GradientDrawable selectedRowBackground() {
         GradientDrawable background = new GradientDrawable();
         background.setColor(SELECTED_BG);
-        background.setStroke(dp(1), RED);
+        background.setStroke(dp(1), N_BLUE);
         background.setCornerRadius(dp(10));
         return background;
     }
@@ -260,7 +291,7 @@ public class MainActivity extends Activity implements LapTimerEngine.Listener {
             boolean selected = position == homeSelectedIndex;
             row.setBackground(selected ? selectedRowBackground() : null);
             View accent = new View(MainActivity.this);
-            if (selected) accent.setBackgroundColor(RED);
+            if (selected) accent.setBackgroundColor(N_BLUE);
             LinearLayout.LayoutParams accentParams = new LinearLayout.LayoutParams(dp(5), dp(32));
             accentParams.setMargins(0, 0, dp(12), 0);
             row.addView(accent, accentParams);
@@ -290,10 +321,12 @@ public class MainActivity extends Activity implements LapTimerEngine.Listener {
     }
 
     private class SessionAdapter extends BaseAdapter {
+        private List<File> cache;
         @Override
         public int getCount() {
             if (sessionRunning) return sessionLaps.size();
-            return storage == null ? 0 : storage.listSessions().size();
+            if (cache == null) cache = storage == null ? new ArrayList<File>() : storage.listSessions();
+            return cache.size();
         }
         @Override
         public Object getItem(int position) { return position; }
@@ -308,7 +341,7 @@ public class MainActivity extends Activity implements LapTimerEngine.Listener {
             if (sessionRunning) {
                 TrackStorage.LapRow lap = sessionLaps.get(position);
                 View square = new View(MainActivity.this);
-                square.setBackgroundColor(RED);
+                square.setBackgroundColor(N_BLUE);
                 row.addView(square, new LinearLayout.LayoutParams(dp(8), dp(8)));
                 TextView text = new TextView(MainActivity.this);
                 String value = "LAP " + lap.lap + "    " + TrackStorage.format(lap.timeMs);
@@ -322,7 +355,8 @@ public class MainActivity extends Activity implements LapTimerEngine.Listener {
                         0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             } else {
                 TextView text = new TextView(MainActivity.this);
-                text.setText(storage.sessionLabel(storage.listSessions().get(position)));
+                List<File> list = cache != null ? cache : storage.listSessions();
+                text.setText(storage.sessionLabel(list.get(position)));
                 text.setTextColor(WHITE_TEXT);
                 text.setTextSize(18);
                 row.addView(text, new LinearLayout.LayoutParams(
@@ -521,25 +555,27 @@ public class MainActivity extends Activity implements LapTimerEngine.Listener {
 
         LinearLayout gpsBox = new LinearLayout(this);
         gpsBox.setOrientation(LinearLayout.HORIZONTAL);
-        gpsBox.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams gpsParams = new LinearLayout.LayoutParams(dp(180), dp(52));
+        gpsBox.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        gpsBox.setMinimumWidth(dp(180));
+        LinearLayout.LayoutParams gpsParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(52));
         gpsParams.setMargins(dp(10), 0, 0, 0);
         top.addView(gpsBox, gpsParams);
         timingFlag = new CheckeredFlagView(this);
         LinearLayout.LayoutParams flagParams = new LinearLayout.LayoutParams(dp(36), dp(28));
         flagParams.setMargins(0, 0, dp(6), 0);
         gpsBox.addView(timingFlag, flagParams);
-        View gpsDot = new View(this);
+        timingGpsDot = new View(this);
         GradientDrawable dot = new GradientDrawable();
-        dot.setColor(GREEN);
+        dot.setColor(MUTED);
         dot.setShape(GradientDrawable.OVAL);
-        gpsDot.setBackground(dot);
+        timingGpsDot.setBackground(dot);
         LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(dp(10), dp(10));
         dotParams.setMargins(0, 0, dp(6), 0);
-        gpsBox.addView(gpsDot, dotParams);
+        gpsBox.addView(timingGpsDot, dotParams);
         updateTimingFlag();
         timingGpsLabel = new TextView(this);
-        timingGpsLabel.setText("GPS ±4 m");
+        timingGpsLabel.setText("GPS waiting");
         timingGpsLabel.setTextColor(MUTED);
         timingGpsLabel.setTextSize(14);
         gpsBox.addView(timingGpsLabel, new LinearLayout.LayoutParams(
@@ -841,11 +877,35 @@ public class MainActivity extends Activity implements LapTimerEngine.Listener {
         if (timerLaps != null) timerLaps.setText("0");
     }
 
+    private void setGpsDotColor(int color) {
+        if (timingGpsDot == null) return;
+        android.graphics.drawable.Drawable bg = timingGpsDot.getBackground();
+        if (bg instanceof GradientDrawable) {
+            ((GradientDrawable) bg).setColor(color);
+        }
+    }
+
+    private void startUiTicker() {
+        uiHandler.removeCallbacks(uiTicker);
+        if (activityResumed && (screen == SCREEN_TIMING || sessionRunning)) {
+            uiHandler.postDelayed(uiTicker, 100L);
+        }
+    }
+
+    private void stopUiTicker() {
+        uiHandler.removeCallbacks(uiTicker);
+    }
+
     private void showScreen(int value) {
         screen = value;
         if (homeRoot != null) homeRoot.setVisibility(value == SCREEN_HOME ? View.VISIBLE : View.GONE);
         if (timingRoot != null) timingRoot.setVisibility(value == SCREEN_TIMING ? View.VISIBLE : View.GONE);
         if (detailRoot != null) detailRoot.setVisibility(value == SCREEN_DETAIL ? View.VISIBLE : View.GONE);
+        if (value == SCREEN_TIMING || sessionRunning) {
+            startUiTicker();
+        } else {
+            stopUiTicker();
+        }
     }
 
     private void refreshTracks() {
@@ -1026,8 +1086,15 @@ public class MainActivity extends Activity implements LapTimerEngine.Listener {
 
     private void refreshLeftList() {
         if (sessionList == null) return;
-        if (sessionList.getAdapter() == null) sessionList.setAdapter(new SessionAdapter());
-        else ((BaseAdapter) sessionList.getAdapter()).notifyDataSetChanged();
+        SessionAdapter adapter;
+        if (sessionList.getAdapter() == null) {
+            adapter = new SessionAdapter();
+            sessionList.setAdapter(adapter);
+        } else {
+            adapter = (SessionAdapter) sessionList.getAdapter();
+        }
+        adapter.cache = null;
+        adapter.notifyDataSetChanged();
     }
 
     private void autoImportFromUsb() {
@@ -1153,9 +1220,123 @@ public class MainActivity extends Activity implements LapTimerEngine.Listener {
                 .show();
     }
 
+    private void updateGpsIndicator(boolean updateStatusBar) {
+        if (!gpsProviderEnabled) {
+            if (timingGpsLabel != null) {
+                timingGpsLabel.setText("GPS Off");
+                timingGpsLabel.setTextColor(RED);
+            }
+            setGpsDotColor(RED);
+            if (updateStatusBar && status != null) status.setText("GPS disabled");
+            return;
+        }
+        if (lastGpsFixElapsedMs == 0) {
+            if (gpsHasSatData && gpsVisibleSats > 0) {
+                if (timingGpsLabel != null) {
+                    timingGpsLabel.setText("Searching " + gpsUsedSats + "/" + gpsVisibleSats + " sat");
+                    timingGpsLabel.setTextColor(AMBER);
+                }
+                setGpsDotColor(AMBER);
+                if (updateStatusBar && status != null) {
+                    status.setText("GPS searching  •  " + gpsUsedSats + "/" + gpsVisibleSats + " sats");
+                }
+            } else {
+                if (timingGpsLabel != null) {
+                    timingGpsLabel.setText("GPS Waiting");
+                    timingGpsLabel.setTextColor(MUTED);
+                }
+                setGpsDotColor(MUTED);
+                if (updateStatusBar && status != null) status.setText("GPS waiting");
+            }
+            return;
+        }
+        if (SystemClock.elapsedRealtime() - lastGpsFixElapsedMs > 4000L) {
+            if (timingGpsLabel != null) {
+                timingGpsLabel.setText("GPS Signal Lost");
+                timingGpsLabel.setTextColor(RED);
+            }
+            setGpsDotColor(RED);
+            if (updateStatusBar && status != null) status.setText("GPS signal lost");
+            return;
+        }
+        int quality;
+        if (!lastHasAccuracy) {
+            quality = 2;
+        } else if (lastGpsAccuracy <= 5f) {
+            quality = 3;
+        } else if (lastGpsAccuracy <= 10f) {
+            quality = 2;
+        } else if (lastGpsAccuracy <= 20f) {
+            quality = 1;
+        } else {
+            quality = 0;
+        }
+        if (gpsHasSatData) {
+            if (gpsUsedSats > 0 && gpsUsedSats < 4) {
+                quality = 0;
+            } else if ((gpsUsedSats >= 4 && gpsUsedSats < 6)
+                    || (gpsAvgSignal > 0f && gpsAvgSignal < 22f)) {
+                quality = Math.min(quality, 1);
+            } else if (gpsAvgSignal > 0f && gpsAvgSignal < 28f) {
+                quality = Math.min(quality, 2);
+            }
+        }
+        String tier;
+        int dotColor;
+        int labelColor;
+        if (quality == 3) {
+            tier = "Strong";
+            dotColor = GREEN;
+            labelColor = GREEN;
+        } else if (quality == 2) {
+            tier = "Good";
+            dotColor = GREEN;
+            labelColor = WHITE_TEXT;
+        } else if (quality == 1) {
+            tier = "Fair";
+            dotColor = AMBER;
+            labelColor = AMBER;
+        } else {
+            tier = "Weak";
+            dotColor = RED;
+            labelColor = RED;
+        }
+        String label = tier
+                + (lastHasAccuracy ? " ±" + (int) lastGpsAccuracy + "m" : "")
+                + (gpsUsedSats > 0 ? " · " + gpsUsedSats + " sat" : "");
+        if (timingGpsLabel != null) {
+            timingGpsLabel.setText(label);
+            timingGpsLabel.setTextColor(labelColor);
+        }
+        setGpsDotColor(dotColor);
+        if (updateStatusBar && status != null) {
+            String statusText = "GPS " + tier
+                    + (lastHasAccuracy ? "  •  ±" + (int) lastGpsAccuracy + " m" : "")
+                    + (gpsHasSatData && gpsVisibleSats > 0
+                            ? "  •  " + gpsUsedSats + "/" + gpsVisibleSats + " sats" : "")
+                    + (gpsAvgSignal > 0f
+                            ? String.format(Locale.US, "  •  %.0f dB-Hz", gpsAvgSignal) : "");
+            status.setText(statusText);
+        }
+    }
+
+    @Override
+    public void onGpsStatus(int usedSats, int visibleSats, float avgSignal, boolean providerEnabled) {
+        gpsUsedSats = usedSats;
+        gpsVisibleSats = visibleSats;
+        gpsAvgSignal = avgSignal;
+        gpsHasSatData = visibleSats > 0 || usedSats > 0 || avgSignal > 0f;
+        gpsProviderEnabled = providerEnabled;
+        updateGpsIndicator(screen == SCREEN_TIMING);
+    }
+
     @Override
     public void onUpdate(long current, long last, long best, int count, android.location.Location loc) {
         if (loc == null) return;
+        lastGpsFixElapsedMs = SystemClock.elapsedRealtime();
+        lastHasAccuracy = loc.hasAccuracy();
+        lastGpsAccuracy = lastHasAccuracy ? loc.getAccuracy() : -1f;
+        gpsProviderEnabled = true;
         if (screen == SCREEN_TIMING && timerCurrent != null) {
             if (sessionRunning) {
                 timerCurrent.setText(current == 0 ? "00:00.000" : TrackStorage.format(current));
@@ -1165,14 +1346,12 @@ public class MainActivity extends Activity implements LapTimerEngine.Listener {
             } else {
                 resetTimerDisplay();
             }
-            if (timingCanvas != null && timingCanvas.getVisibility() == View.VISIBLE) {
+            if ((!lastHasAccuracy || lastGpsAccuracy <= 20f)
+                    && timingCanvas != null && timingCanvas.getVisibility() == View.VISIBLE) {
                 timingCanvas.setPosition(loc.getLatitude(), loc.getLongitude());
             }
         }
-        if (status != null) status.setText("GPS  ±" + (int) loc.getAccuracy() + " m");
-        if (timingGpsLabel != null) {
-            timingGpsLabel.setText("GPS ±" + (int) loc.getAccuracy() + " m");
-        }
+        updateGpsIndicator(true);
     }
 
     @Override
@@ -1244,6 +1423,8 @@ public class MainActivity extends Activity implements LapTimerEngine.Listener {
 
     @Override
     protected void onPause() {
+        activityResumed = false;
+        stopUiTicker();
         if (engine != null) engine.stop();
         super.onPause();
     }
@@ -1251,11 +1432,15 @@ public class MainActivity extends Activity implements LapTimerEngine.Listener {
     @Override
     protected void onResume() {
         super.onResume();
+        activityResumed = true;
         if (engine != null && permissionGranted) engine.start();
+        startUiTicker();
     }
 
     @Override
     protected void onDestroy() {
+        activityResumed = false;
+        stopUiTicker();
         if (engine != null) engine.stop();
         super.onDestroy();
     }
